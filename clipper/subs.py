@@ -104,8 +104,24 @@ def fix_caps(s: str) -> str:
     return t
 
 
+_TAG = re.compile(r"</?[A-Za-z][^<>]{0,40}>")
+
+
+def unescape_all(s: str) -> str:
+    """1.3.6：HTML 转义反复还原到不再变化（双重转义 &amp;#x27; → &#x27; → '，&#39; &quot; &amp; &nbsp; 同理），
+    还原出来的 <i> 这类标签去掉，不换行空格变普通空格。"""
+    if "&" not in s:
+        return s
+    for _ in range(5):
+        t = html.unescape(s)
+        if t == s:
+            break
+        s = t
+    return _TAG.sub("", s).replace("\xa0", " ")
+
+
 def clean_en(s: str) -> str:
-    s = html.unescape(s)         # 1.3.0：That&#x27;s → That's
+    s = unescape_all(s)          # 1.3.0：That&#x27;s → That's；1.3.6：循环还原双重转义
     s = _HI.sub(" ", s)
     s = re.sub(r"^\s*[-–—]\s*", "", s)
     s = re.sub(r"\s[-–—]\s*(?=[A-Z])", " ", s)
@@ -224,7 +240,7 @@ def load_cues(path: Path, zh_path: Path | None = None) -> list[Cue]:
     raw = _merge_same_time(raw)
     cues: list[Cue] = []
     for st, en_t, lines in raw:
-        lines = [html.unescape(l) for l in lines]
+        lines = [unescape_all(l) for l in lines]
         en, zh = split_langs(lines)
         en_lines = [l for l in lines if line_lang(l) == "en"]
         sp = count_speakers(en, en_lines)
@@ -243,7 +259,7 @@ def _attach_zh(cues: list[Cue], zh_path: Path):
     raw = parse_ass(text) if zh_path.suffix.lower() in (".ass", ".ssa") else parse_srt(text)
     zh_items = []
     for st, en, lines in raw:
-        _, zh = split_langs(lines)
+        _, zh = split_langs([unescape_all(l) for l in lines])
         if zh:
             zh_items.append((st, en, zh))
     j = 0

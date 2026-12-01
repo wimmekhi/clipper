@@ -240,6 +240,7 @@ def _ui_test_body():
     w.reset_cut()
     _h_keep = w.cur
     _result_row_tests(w, app, root)
+    _escape_ui_test(w, app)
     w.preview(_h_keep, autoplay=False); app.processEvents()
     from PySide6.QtCore import Qt as _Qt
     i0, i1 = w.script.item(0).data(_Qt.UserRole), w.script.item(1).data(_Qt.UserRole)
@@ -310,6 +311,61 @@ def _ui_test_body():
             f"1.3.4 收藏=句型同名包（大小写/空白/...≡…、确认新建、取消不收、多同名取最近、只列同名、空搜索禁用）/"
             f"文件夹增删改移+防套娃+旧库迁移/按文件夹导出只出视频/整集音轨/dpr=2 波形都过；"
             f"1.3.5 结果行不重复（滚动后再搜/切标签/收藏/微调）+星标三态/批量查包/只从当前包移除/同步刷新；1.3.6 再搜/切标签/点选后上下滚动（滚轮慢/快、拖动、到顶）视口行不空白；最小宽 {mw}px")
+
+
+def _escape_tests():
+    """1.3.6：字幕里的 HTML 转义（含双重转义）解析后还原；旧索引（INDEX_VER 3）里留着转义的集首开重建，搜得到。"""
+    import tempfile, sqlite3
+    from pathlib import Path
+    from clipper.subs import load_cues, unescape_all
+    from clipper.library import Library, INDEX_VER
+    from clipper.search import Searcher
+    want = ["That's yours.", "Are these not the best wings you've ever had?", "It's fine.",
+            '"Hi," she said.', "Tom & Jerry.", "Hello there.", "AT&T calls."]
+    srt = ("1\n00:00:01,000 --> 00:00:02,000\nThat&#x27;s yours.\n\n"
+           "2\n00:00:03,000 --> 00:00:04,000\nAre these not the best wings\nyou&amp;#x27;ve ever had?\n\n"
+           "3\n00:00:05,000 --> 00:00:06,000\nIt&#39;s fine.\n\n"
+           "4\n00:00:07,000 --> 00:00:08,000\n&quot;Hi,&quot; she said.\n\n"
+           "5\n00:00:09,000 --> 00:00:10,000\nTom &amp;amp; Jerry.\n\n"
+           "6\n00:00:11,000 --> 00:00:12,000\n&lt;i&gt;Hello there.&lt;/i&gt;\n\n"
+           "7\n00:00:13,000 --> 00:00:14,000\nAT&T calls.\n")
+    root = Path(tempfile.mkdtemp(prefix="clipper-esc-"))
+    d = root / "Esc Show"; d.mkdir()
+    (d / "S01E01.srt").write_text(srt, "utf-8")
+    got = [c.en for c in load_cues(d / "S01E01.srt")]
+    assert got == want, f"转义没还原：{got}"
+    assert unescape_all("&amp;amp;#x27;") == "'" and unescape_all("a&nbsp;b") == "a b", "循环还原不对"
+    lib = Library(root); lib.scan()
+    db_en = [r[0] for r in lib.db.execute("SELECT en FROM cues WHERE src='sub' ORDER BY idx")]
+    assert db_en == want, f"索引里还有转义：{db_en}"
+    # 模拟 1.3.5 留下的旧索引：台词里还是 &#x27;，index_ver=3 → 再扫描只重建这一集，文字和搜索都对
+    lib.db.execute("UPDATE cues SET en=replace(en, \"'\", '&#x27;')")
+    lib.set_setting("index_ver", 3); lib.db.commit()
+    lib.scan()
+    assert int(lib.get_setting("index_ver", 1)) == INDEX_VER, "索引版本没升"
+    bad = lib.db.execute("SELECT en FROM cues WHERE instr(en,'&#')>0").fetchall()
+    assert not bad, f"旧索引没重建：{[r[0] for r in bad]}"
+    hs = Searcher(lib).search("you've ever had")
+    assert any("you've ever had" in h.en for h in hs), f"还原后搜不到：{[h.en for h in hs]}"
+    return f"{len(want)} 条转义台词还原，旧索引 3→{INDEX_VER} 重建后可搜"
+
+
+def _escape_ui_test(w, app):
+    """1.3.6：没有高亮（近似变体 matched 为空）时，结果行 / 剪辑页台词也要按 HTML 解析，不能露出 &#x27;。"""
+    import dataclasses
+    from PySide6.QtCore import Qt as _Q
+    from PySide6.QtGui import QTextDocument
+    from clipper.ui.widgets import ResultRow
+    en = "Are these not the best wings you've ever had? \"Tom & Jerry\" <3"
+    for matched in ("", "best wings"):
+        h2 = dataclasses.replace(w.hits[0], en=en, zh="“你吃过 & 最好的”", matched=matched)
+        r = ResultRow(h2, "sub", (0.0, 1.0))
+        doc = QTextDocument(); doc.setHtml(r.en.text())
+        assert r.en.textFormat() == _Q.RichText and doc.toPlainText() == en, \
+            f"结果行显示成了 {r.en.text() if r.en.textFormat() != _Q.RichText else doc.toPlainText()!r}"
+        r.deleteLater()
+    assert w.sub_en.textFormat() == _Q.RichText, "剪辑页台词没按 HTML 解析"
+    app.processEvents()
 
 
 def _rank_tests():
@@ -815,6 +871,7 @@ def selftest(out, smoke_wav=None):
         return "ok"
     chk("qt+multimedia+ui", qt)
     chk("搜索排名（1.3.5 含缩写互通）", _rank_tests)
+    chk("转义字符还原（1.3.6）", _escape_tests)
     chk("界面：顶栏/页面/搜索/工作台/链接/无损导出", _ui_test)
     def mp_lock():
         lk = multiprocessing.RLock()   # 会拉起 resource_tracker 子进程；没处理好就会重开整个程序

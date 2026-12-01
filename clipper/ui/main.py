@@ -464,8 +464,10 @@ class MainWindow(QMainWindow):
         vfl.addWidget(self.video)
         pv.addWidget(vf, 1)
         self.sub_en = label("", wrap=True); self.sub_en.setAlignment(Qt.AlignCenter)
+        self.sub_en.setTextFormat(Qt.RichText)        # 1.3.6：highlight_html 已转义，没高亮时也按 HTML 解析
         self.sub_en.setStyleSheet(f"font-size:16px;font-weight:600;color:{theme.TEXT};")
         self.sub_zh = label("", wrap=True); self.sub_zh.setAlignment(Qt.AlignCenter)
+        self.sub_zh.setTextFormat(Qt.PlainText)
         self.sub_zh.setStyleSheet(f"font-size:13px;color:{theme.TEXT2};")
         pv.addWidget(self.sub_en); pv.addWidget(self.sub_zh)
         ctl = QHBoxLayout(); ctl.setSpacing(6)

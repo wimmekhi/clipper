@@ -15,7 +15,8 @@ from . import subs
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".m4v", ".avi", ".webm"}
 SUB_EXT = (".srt", ".ass", ".ssa")
 DATA_DIR = ".clipper"
-INDEX_VER = 3            # 1.3.0：全大写字幕改成正常大小写、&#x27; 这类转义还原（重建索引，对齐结果原样接回）
+INDEX_VER = 4            # 1.3.0：全大写字幕改成正常大小写、&#x27; 这类转义还原（重建索引，对齐结果原样接回）
+                         # 1.3.6：双重转义（&amp;#x27;）循环还原；从 3 升上来只重建台词里还带 & 的集
 JOIN_BASE = 1_000_000    # 跨两条字幕拼起来的句子：idx = JOIN_BASE + 前一条的 idx
 AUTO_BASE = 2_000_000    # 字幕里没有、语音识别补出来的台词：idx = AUTO_BASE + 序号
 _END_PUNCT = re.compile(r"""[.?!…♪]["'”’)\]]*\s*$""")
@@ -379,8 +380,15 @@ class Library:
         return f"{st.st_size}:{int(st.st_mtime)}"
 
     def scan(self, progress=None) -> dict:
-        if int(self.get_setting("index_ver", 1) or 1) < INDEX_VER:
-            self.reindex_all(progress)
+        ver = int(self.get_setting("index_ver", 1) or 1)
+        if ver < INDEX_VER:
+            if ver >= 3:
+                # 1.3.6：3→4 只有转义还原变了，只有还留着 & 的集会不一样
+                ids = [r[0] for r in self.db.execute(
+                    "SELECT DISTINCT media_id FROM cues WHERE instr(en,'&')>0 OR instr(zh,'&')>0")]
+                self.reindex_all(progress, only=ids)
+            else:
+                self.reindex_all(progress)
         found = self.discover()
         stats = dict(new=0, updated=0, removed=0, total=len(found), new_keys=[])
         existing = {r["key"]: r for r in self.db.execute("SELECT * FROM media")}
@@ -438,9 +446,13 @@ class Library:
                                           removed=stats["removed"]))
         return stats
 
-    def reindex_all(self, progress=None):
-        """索引格式升级：按新规则重建全部字幕索引，已有的对齐结果原样接回去（不用重新对齐）。"""
+    def reindex_all(self, progress=None, only=None):
+        """索引格式升级：按新规则重建全部字幕索引，已有的对齐结果原样接回去（不用重新对齐）。
+        only=媒体 id 列表时只重建这些集。"""
         rows = self.db.execute("SELECT * FROM media WHERE rel_sub IS NOT NULL").fetchall()
+        if only is not None:
+            only = set(only)
+            rows = [r for r in rows if r["id"] in only]
         for n, r in enumerate(rows):
             if progress:
                 progress(n, len(rows), "升级索引 " + r["key"])

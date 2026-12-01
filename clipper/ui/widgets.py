@@ -19,6 +19,13 @@ def fmt_ms(t: float) -> str:
     return f"{ms//3600000:02d}:{ms//60000%60:02d}:{ms//1000%60:02d},{ms%1000:03d}"
 
 
+def rich(lb: QLabel) -> QLabel:
+    """1.3.6：放 html.escape 过的文字的标签一律按富文本显示。默认 AutoText 只在看着像 HTML（有标签）时才解析，
+    近似变体没有高亮 <span> 时会被当纯文本，台词里的 ' 就原样显示成 &#x27;。"""
+    lb.setTextFormat(Qt.RichText)
+    return lb
+
+
 def highlight_html(en: str, matched: str) -> str:
     text = html.escape(en)
     if not matched:
@@ -70,17 +77,17 @@ class ResultCard(QFrame):
             top.addWidget(badge("无视频", "#E11D48"))
         if hit.speakers > 1:
             top.addWidget(badge("多人", "#94A3B8"))
-        name = QLabel(f"<b>{html.escape(hit.label)}</b>")
+        name = rich(QLabel(f"<b>{html.escape(hit.label)}</b>"))
         name.setToolTip(hit.label)
         name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)   # 窄的时候剧名被截，不撑宽卡片
         top.addWidget(name, 1)
         v.addLayout(top)
-        en = QLabel(highlight_html(hit.en, hit.matched))
+        en = rich(QLabel(highlight_html(hit.en, hit.matched)))
         en.setWordWrap(True)
         en.setStyleSheet("font-size:15px;color:#1E293B;")
         v.addWidget(en)
         if hit.zh:
-            zh = QLabel(html.escape(hit.zh))
+            zh = rich(QLabel(html.escape(hit.zh)))
             zh.setWordWrap(True)
             zh.setStyleSheet("font-size:12px;color:#64748B;")
             v.addWidget(zh)
@@ -1051,7 +1058,7 @@ class GroupHeader(QFrame):
         h.addWidget(self.arrow)
         from .theme import icon
         ic = QLabel(); ic.setPixmap(icon("film", "#64748B", 16).pixmap(16, 16)); h.addWidget(ic)
-        t = QLabel(f"<b>{html.escape(label)}</b>"); t.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        t = rich(QLabel(f"<b>{html.escape(label)}</b>")); t.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         h.addWidget(t, 1)
         c = QLabel(f"{n} 条"); c.setObjectName("small"); h.addWidget(c)
 
@@ -1092,13 +1099,13 @@ class ResultRow(QFrame):
         self.cb.toggled.connect(lambda on: self.checked.emit(self.hit, on))
         h.addWidget(self.cb, 0, Qt.AlignTop)
         v = QVBoxLayout(); v.setSpacing(2); v.setContentsMargins(0, 0, 0, 0)
-        self.en = QLabel(highlight_html(hit.en, hit.matched)); self.en.setWordWrap(True)
+        self.en = rich(QLabel(highlight_html(hit.en, hit.matched))); self.en.setWordWrap(True)
         # 1.2.0：底下留 3px，免得 y / g / p 的下伸部被切掉（Mac 上粗体高亮时最明显）
         self.en.setStyleSheet("font-size:14px;padding:1px 0 3px 0;" +
                               ("font-style:italic;color:#7C3AED;" if hit.src == "auto" else ""))
         v.addWidget(self.en)
         if hit.zh:
-            zh = QLabel(html.escape(hit.zh)); zh.setWordWrap(True)
+            zh = rich(QLabel(html.escape(hit.zh))); zh.setWordWrap(True)
             zh.setStyleSheet("font-size:12px;color:#64748B;padding-bottom:2px;"); v.addWidget(zh)
         meta = QHBoxLayout(); meta.setSpacing(6); meta.setContentsMargins(0, 0, 0, 0)
         tm = self.tm = QLabel(f"{fmt_short(span[0])} – {fmt_short(span[1])}")
