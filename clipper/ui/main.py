@@ -1441,15 +1441,18 @@ class MainWindow(QMainWindow):
         # 1.3.5 修「前两条重复」：以前 clear() 后滚动条从旧位置夹回 0 是在 _more() 加第 3 行时才同步触发的
         # （addItem → 执行挂起的布局 → valueChanged → _maybe_more），那时 self.shown 还是 0，于是嵌套的 _more
         # 把整页又加了一遍：顶上两行是外层先加的（不在 self.rows 里，之后微调/收藏都不更新），后面才是正常行。
-        # 现在：清空时屏蔽滚动条信号并先归零，_more 先占位 self.shown 再加行，且加行期间不接受嵌套。
+        # 现在：清空时先把滚动条归零（期间 _maybe_more 不加行），_more 先占位 self.shown 再加行，且加行期间不接受嵌套。
+        # 1.3.6 修「上滑后整片空白」：1.3.5 这里用 sb.blockSignals(True) 再 setValue(0)，连 QAbstractScrollArea 自己的
+        # valueChanged→_q_vslide 也被挡住，它记的 yoffset 还停在旧列表的位置；下次滚动按「旧位置−新值」去 viewport.scroll，
+        # 行控件被整体挪出视口（挪了旧列表的滚动距离），列表就空了，直到重新搜索重排。所以不能屏蔽信号，只让我们的槽忽略。
         sb = self.results.verticalScrollBar()
-        sb.blockSignals(True)
+        self._adding_rows = True
         try:
             self.results.clear(); self.rows.clear(); self.group_items.clear()
             self.shown = 0
             sb.setValue(0)
         finally:
-            sb.blockSignals(False)
+            self._adding_rows = False
         lst_keys = {h.media_key for h in lst}
         self._pack_map = self.lib.pack_membership(lst_keys) if self.lib else {}
         self._pack_map_keys = lst_keys

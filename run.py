@@ -309,7 +309,7 @@ def _ui_test_body():
             f"选区自动保存/收藏提示/选到虚线/链接/精确剪切+重名(2)/收藏条数/波形缓存/全大写转换；"
             f"1.3.4 收藏=句型同名包（大小写/空白/...≡…、确认新建、取消不收、多同名取最近、只列同名、空搜索禁用）/"
             f"文件夹增删改移+防套娃+旧库迁移/按文件夹导出只出视频/整集音轨/dpr=2 波形都过；"
-            f"1.3.5 结果行不重复（滚动后再搜/切标签/收藏/微调）+星标三态/批量查包/只从当前包移除/同步刷新；最小宽 {mw}px")
+            f"1.3.5 结果行不重复（滚动后再搜/切标签/收藏/微调）+星标三态/批量查包/只从当前包移除/同步刷新；1.3.6 再搜/切标签/点选后上下滚动（滚轮慢/快、拖动、到顶）视口行不空白；最小宽 {mw}px")
 
 
 def _rank_tests():
@@ -497,7 +497,7 @@ def _pack_tests(w, app, root, s0, e0):
 
 
 def _result_row_tests(w, app, root):
-    """1.3.5：①结果列表不重复（以前滚动过再搜，_more 被滚动条信号重入，顶上多出两条旧行）；
+    """1.3.5：①结果列表不重复（1.3.6 加：③再搜后上下滚动视口里的行不空白）（以前滚动过再搜，_more 被滚动条信号重入，顶上多出两条旧行）；
     ②星标三态 = 这条在不在采集包里（批量查一次）、点星只加进当前包、已在当前包 → 确认后只从当前包移除、各处变动后同步刷新。"""
     import time
     from PySide6.QtCore import QCoreApplication, QEvent, Qt
@@ -548,6 +548,64 @@ def _result_row_tests(w, app, root):
         assert (want or not rows) and not miss, f"{tag}：视口里应完整显示 {len(want)} 行，其中 {len(miss)} 行看不见"
         return len(rows)
 
+    def wheel(dy, n=1, pause=True):
+        from PySide6.QtCore import QPoint, QPointF
+        from PySide6.QtGui import QWheelEvent
+        vp = w.results.viewport()
+        for _ in range(n):
+            p = QPointF(vp.width() / 2, vp.height() / 2)
+            app.sendEvent(vp, QWheelEvent(p, vp.mapToGlobal(p), QPoint(0, 0), QPoint(0, dy), Qt.NoButton,
+                                          Qt.NoModifier, Qt.NoScrollPhase, False))
+            if pause:
+                flush()
+        flush()
+
+    def check_view(tag):
+        """1.3.6：滚动后视口里「整行都在视口内」的行必须真的画在那一格上、属于当前列表、且不是空白。
+        （1.3.5 的 blockSignals 让滚动区记的偏移过期，行控件被整体挪出视口：isVisible 仍为真，但列表一片空白。）
+        只查完整在视口里的行：Mac 字体/行高不同，边上露半截的不强求。"""
+        flush()
+        vp = w.results.viewport(); vr = vp.rect()
+        rows_now = {id(x[1]) for x in w.rows.values()}
+        img = vp.grab().toImage()
+        sx = img.width() / max(1, vr.width()); sy = img.height() / max(1, vr.height())
+        want = 0
+        for i in range(w.results.count()):
+            it = w.results.item(i)
+            r = w.results.visualItemRect(it)
+            if it.isHidden() or not r.isValid() or not vr.contains(r):
+                continue
+            x = w.results.itemWidget(it)
+            if not isinstance(x, ResultRow):
+                continue
+            want += 1
+            g = x.geometry()
+            assert x.isVisible() and x.parentWidget() is vp and id(x) in rows_now, \
+                f"{tag}：第 {i} 行控件不可见 / 不属于当前列表"
+            assert r.contains(g.center()) and g.intersects(vr), \
+                f"{tag}：第 {i} 行控件画在 {g.y()}..{g.bottom()}，格子却在 {r.y()}..{r.bottom()}（视口里是空白）"
+            cols = set()
+            for yy in range(r.top() + 2, r.bottom() - 2, 3):
+                for xx in range(r.left() + 2, r.right() - 2, 5):
+                    cols.add(img.pixel(int(xx * sx), int(yy * sy)))
+                    if len(cols) > 8:
+                        break
+                if len(cols) > 8:
+                    break
+            assert len(cols) > 8, f"{tag}：第 {i} 行格子里是空白（只有 {len(cols)} 种颜色）"
+        assert want or not w.rows, f"{tag}：视口里一行完整的结果都没有（scroll {w.results.verticalScrollBar().value()}）"
+        return want
+
+    def scroll_around(tag):
+        sb_ = w.results.verticalScrollBar()
+        steps = [("滚轮慢慢往下", lambda: wheel(-120, 3)), ("滚轮慢慢往上", lambda: wheel(120, 2)),
+                 ("滚轮快速往下", lambda: wheel(-120, 8, False)), ("滚轮快速往上", lambda: wheel(120, 6, False)),
+                 ("拖到中间", lambda: (sb_.setValue(sb_.maximum() // 2), flush())),
+                 ("一点点往上", lambda: [(sb_.setValue(max(0, sb_.value() - 23)), flush()) for _ in range(4)]),
+                 ("滚到顶", lambda: (sb_.setValue(0), flush()))]
+        for name, fn in steps:
+            fn(); check_view(f"{tag}·{name}")
+
     sb = w.results.verticalScrollBar()
     w.q.setText("is she a ... or a ..."); w.do_search(); flush()
     assert len(w.hits) >= 30, f"测试剧没搜出来：{len(w.hits)}"
@@ -555,9 +613,11 @@ def _result_row_tests(w, app, root):
     for v in (sb.maximum(), sb.maximum() // 2, 120):
         sb.setValue(v); flush()
         w.do_search(); check(f"滚到 {v} 后再搜")
+        scroll_around(f"滚到 {v} 后再搜")
         sb.setValue(sb.maximum()); flush()
         w.tabs.setCurrentIndex(2); check("切到近似变体"); sb.setValue(sb.maximum()); flush()
         w.tabs.setCurrentIndex(0); check("切回全部")
+        scroll_around("切回全部")
     # 收藏 / 微调 / 再搜：前两条不能「多出旧的」
     w._test_newpack = (True, None)
     w.preview(w.sorted_hits()[0], autoplay=False); flush()
@@ -565,6 +625,13 @@ def _result_row_tests(w, app, root):
     w._cut_changed(s + 0.2, e + 0.1); w._flush_cut(); w.collect(w.cur); check("微调+收藏后")
     sb.setValue(sb.maximum()); flush()
     w.do_search(); check("收藏后滚动再搜")
+    scroll_around("收藏后滚动再搜")
+    # 点选中间一行后再上滑
+    sb.setValue(sb.maximum() // 2); flush()
+    mid = next(x for x in (w.results.itemWidget(w.results.item(i)) for i in range(w.results.count()))
+               if isinstance(x, ResultRow) and x.isVisible() and x.geometry().intersects(w.results.viewport().rect()))
+    mid.clicked.emit(mid.hit); flush()
+    wheel(120, 3); check_view("点选后上滑"); wheel(120, 10, False); check_view("点选后快速上滑到顶")
     top = [w.results.itemWidget(w.results.item(i)) for i in range(2)]
     assert top[0].hit.cue_id != top[1].hit.cue_id and top[0].star_state == STAR_IN and \
         abs(L.final_span(w._cue_row(top[0].hit), top[0].hit.media_key)[0] - (s + 0.2)) < 1e-6, "第一条状态 / 时间不对"
