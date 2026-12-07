@@ -29,7 +29,7 @@ from ..library import Library, JOIN_BASE, AUTO_BASE, INDEX_VER
 from ..search import Searcher, Hit, TIER_ORIG, TIER_NEAR, TIER_FUNC, _tier_rank
 from ..export import Style, clip_name
 from .widgets import (WaveformView, OverviewTrack, GroupHeader, ResultRow, fmt_ms, fmt_short, highlight_html,
-                      TIMING_TEXT, FlowLayout, tag, MONO, TagDelegate, Toast, star_pop, star_icon,
+                      TIMING_TEXT, FlowLayout, tag, MONO, TagDelegate, Toast, star_pop, star_icon, PackCountPill,
                       STAR_NONE, STAR_OTHER, STAR_IN)
 from .workers import ScanWorker, AlignWorker, ExportWorker, WaveWorker, OverviewWorker, UpdateCheck, UpdateDownload
 from .packs import PackTree, PackItemList, PackPicker, NewPackDialog, path_text, SEP, K_FOLDER, K_PACK
@@ -400,6 +400,9 @@ class MainWindow(QMainWindow):
         lt.addStretch(1)
         self.c_follow = chip("跟随播放", True, "播放时本集台词自动滚到正在说的那句")
         lt.addWidget(self.c_follow)
+        # 1.3.7：当前句型同名采集包的总条数（两个标签下都显示）
+        self.pack_pill = PackCountPill()
+        lt.addWidget(self.pack_pill, 0, Qt.AlignVCenter)
         lv.addLayout(lt)
         self.left_stack = QStackedWidget()
         self.left_stack.currentChanged.connect(lambda i: (self.left_res.setChecked(i == 0),
@@ -2303,10 +2306,25 @@ class MainWindow(QMainWindow):
         self._sync_pack_count()
 
     def _sync_pack_count(self):
+        pid = self.fav_pack_id if self.active_pattern else None
+        if pid is not None and self.lib and not self.lib.pack(pid):
+            pid = None
+        n = self.lib.pack_count(pid) if (pid is not None and self.lib) else 0
         lb = getattr(self, "pack_n_lb", None)
         if lb is not None:
-            pid = self.fav_pack_id if self.active_pattern else None
-            lb.setText(f"{self.lib.pack_count(pid) if (pid is not None and self.lib) else 0} 条")
+            lb.setText(f"{n} 条")
+        pill = getattr(self, "pack_pill", None)
+        if pill is not None:
+            # 1.3.7：左栏标签行的「★ n」= 收藏目标包（同名包里最近用过的）的总条数
+            pat = self.active_pattern
+            if not pat or not self.lib:
+                pill.set_count(None, "先搜索句型（回车）：这里显示和句型同名的采集包里已有几条")
+            elif pid is None:
+                pill.set_count(0, f"还没有采集包「{pat}」：0 条\n收藏第一条时会先确认新建")
+            else:
+                n_same = len(self.lib.packs_named(pat))
+                pill.set_count(n, f"当前句型的采集包：{SEP.join(self.lib.pack_path(pid))}\n共 {n} 条" +
+                               (f"（有 {n_same} 个同名包，这里算的是最近用过的那个）" if n_same > 1 else ""))
 
     def _cur_page_pack(self):
         sel = self.pack_tree.current()

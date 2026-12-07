@@ -1278,3 +1278,93 @@ class Toast(QLabel):
             pass
         self.fade.finished.connect(lambda: self.hide() if self.eff.opacity() < 0.05 else None)
         self.fade.start()
+
+
+# ---------------------------------------------------------------- 1.3.7 当前句型收藏数
+class PackCountPill(QWidget):
+    """左栏标签行右侧的淡金色小胶囊：结果行同一个实心金星标 + 当前句型同名采集包的总条数。
+    set_count(n, tip)：n=None → 灰显「—」（没搜句型 / 搜索框改了没回车，收藏被禁用）；n=0 → 灰一点（还没有这个包）。
+    数字变了（同一状态下）就轻闪一下：底色加深再褪回 + 星星放大再弹回，约 0.5 秒。"""
+
+    H = 26
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        from PySide6.QtCore import QVariantAnimation, QEasingCurve
+        self.count = None            # 自测读这个
+        self.state = "off"           # off / zero / on
+        self.flashes = 0             # 自测：闪过几次
+        self.icon_key = None         # 自测：画的是哪个星标图标（= star_icon 缓存里那个）
+        self._t = 0.0
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(520)
+        self._anim.setStartValue(0.0); self._anim.setKeyValueAt(0.3, 1.0); self._anim.setEndValue(0.0)
+        self._anim.setEasingCurve(QEasingCurve.InOutQuad)
+        self._anim.valueChanged.connect(self._tick)
+        self.setFixedHeight(self.H)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.setToolTip("先搜索句型")
+
+    def _tick(self, v):
+        self._t = float(v)
+        self.update()
+
+    def text(self):
+        return "—" if self.count is None else str(self.count)
+
+    def _font(self):
+        f = QFont(self.font()); f.setPixelSize(13); f.setBold(True)
+        return f
+
+    def sizeHint(self):
+        from PySide6.QtGui import QFontMetrics
+        fm = QFontMetrics(self._font())
+        return QSize(10 + 16 + 5 + max(fm.horizontalAdvance(self.text()), fm.horizontalAdvance("0")) + 12, self.H)
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def set_count(self, n, tip=None):
+        state = "off" if n is None else ("zero" if n == 0 else "on")
+        changed = (n != self.count)
+        flash = changed and self.count is not None and n is not None and self.isVisible()
+        self.count, self.state = n, state
+        if tip is not None:
+            self.setToolTip(tip)
+        if changed:
+            self.updateGeometry()
+            if flash:
+                self.flashes += 1
+                self._anim.stop(); self._anim.start()
+        self.update()
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        t = self._t
+        if self.state == "on":
+            bg = QColor("#FEF3C7"); bd = QColor("#FCD34D"); fg = QColor("#B45309")
+            bg2 = QColor("#FDE68A")
+        else:
+            bg = QColor(241, 245, 249, 200); bd = QColor("#E2E8F0"); fg = QColor("#94A3B8")
+            bg2 = QColor("#E2E8F0")
+        if t > 0:
+            bg = QColor(int(bg.red() + (bg2.red() - bg.red()) * t), int(bg.green() + (bg2.green() - bg.green()) * t),
+                        int(bg.blue() + (bg2.blue() - bg.blue()) * t), bg.alpha() + int((255 - bg.alpha()) * t))
+        if self.state == "off":
+            p.setOpacity(0.55)                          # 没搜句型 / 改了没回车：整颗淡掉，不像个数
+        p.setPen(QPen(bd, 1)); p.setBrush(bg)
+        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        s = 16 + 5 * t                                  # 闪的时候星星放大一点
+        ic = star_icon(STAR_IN if self.state == "on" else STAR_NONE, 16)
+        self.icon_key = ic.cacheKey()
+        x0 = 10 + 8 - s / 2
+        y0 = (self.height() - s) / 2
+        dpr = self.devicePixelRatioF()
+        pm = ic.pixmap(QSize(int(round(s)), int(round(s))), dpr)
+        p.drawPixmap(QRectF(x0, y0, s, s), pm, QRectF(0, 0, pm.width(), pm.height()))
+        p.setFont(self._font()); p.setPen(fg)
+        p.drawText(QRectF(10 + 16 + 5, 0, self.width() - 31 - 8, self.height()), Qt.AlignVCenter | Qt.AlignLeft,
+                   self.text())
+        p.end()

@@ -240,6 +240,7 @@ def _ui_test_body():
     w.reset_cut()
     _h_keep = w.cur
     _result_row_tests(w, app, root)
+    _pill_tests(w, app)
     _escape_ui_test(w, app)
     w.preview(_h_keep, autoplay=False); app.processEvents()
     from PySide6.QtCore import Qt as _Qt
@@ -310,7 +311,7 @@ def _ui_test_body():
             f"选区自动保存/收藏提示/选到虚线/链接/精确剪切+重名(2)/收藏条数/波形缓存/全大写转换；"
             f"1.3.4 收藏=句型同名包（大小写/空白/...≡…、确认新建、取消不收、多同名取最近、只列同名、空搜索禁用）/"
             f"文件夹增删改移+防套娃+旧库迁移/按文件夹导出只出视频/整集音轨/dpr=2 波形都过；"
-            f"1.3.5 结果行不重复（滚动后再搜/切标签/收藏/微调）+星标三态/批量查包/只从当前包移除/同步刷新；1.3.6 再搜/切标签/点选后上下滚动（滚轮慢/快、拖动、到顶）视口行不空白；最小宽 {mw}px")
+            f"1.3.5 结果行不重复（滚动后再搜/切标签/收藏/微调）+星标三态/批量查包/只从当前包移除/同步刷新；1.3.6 再搜/切标签/点选后上下滚动（滚轮慢/快、拖动、到顶）视口行不空白；1.3.7 句型收藏数（初始/点星+1/顶部收藏+1/移除−1/别的包不影响/批量+N/两个标签/切句型/无包 0/同名多包/改名删包/改了没搜灰显/窄窗口）；最小宽 {mw}px")
 
 
 def _escape_tests():
@@ -550,6 +551,127 @@ def _pack_tests(w, app, root, s0, e0):
     f1 = M.create_folder("NCE1")
     assert M.create_pack("is this your…", f1), "迁移后同名包不能放进别的文件夹"
     M.db.close()
+
+
+def _pill_tests(w, app):
+    """1.3.7：左栏标签行右侧「★ n」= 当前句型同名采集包（收藏目标）的总条数，实时跟着收藏 / 移除 / 批量 / 切句型 / 删包改名。"""
+    import time
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from clipper.ui.widgets import PackCountPill, star_icon, STAR_IN, STAR_NONE
+    from clipper.ui.packs import SEP
+    L = w.lib
+    pill = getattr(w, "pack_pill", None)
+    assert isinstance(pill, PackCountPill), "左栏标签行没有句型收藏数"
+
+    def flush():
+        t0 = time.time()
+        while time.time() - t0 < 0.05:
+            app.processEvents(); QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete); time.sleep(0.005)
+        app.processEvents()
+
+    def expect(n, tag, state=None):
+        flush()
+        pid = w.fav_pack_id if w.active_pattern else None
+        real = L.pack_count(pid) if pid is not None and L.pack(pid) else (None if not w.active_pattern else 0)
+        assert pill.count == n == real, f"{tag}：收藏数显示 {pill.count}，应为 {n}（目标包实际 {real}）"
+        if state:
+            assert pill.state == state, f"{tag}：状态 {pill.state}，应为 {state}"
+        return pill.count
+
+    pat = "is she a ... or a ..."
+    w.q.setText(pat); w.do_search(); flush()
+    tgt = w.fav_pack_id
+    assert tgt is not None and pill.isVisible(), "有同名包时收藏数应显示"
+    hs = w.sorted_hits()
+    for h in hs[-2:]:                                  # 包里先放两条（库里直接加，再刷新）
+        L.add_to_pack(tgt, h.media_key, h.idx, w.active_pattern, h.tier)
+    w.refresh_packs(); flush()
+    n0 = expect(L.pack_count(tgt), "初始", "on")
+    assert n0 >= 2
+    assert n0 == len(L.pack_items(tgt)), "数字应是整个包的条数"
+    # 用原来的实心金星标（同一个缓存图标）
+    img = pill.grab().toImage()
+    assert pill.icon_key == star_icon(STAR_IN).cacheKey(), "收藏数胶囊没用结果行的实心金星标图标"
+    gold = sum(1 for x in range(0, img.width(), 2) for y in range(0, img.height(), 2)
+               if (lambda c: c.red() > 230 and 150 < c.green() < 200 and c.blue() < 80)(img.pixelColor(x, y)))
+    assert gold > 3, f"收藏数胶囊里没画出实心金星（金色像素 {gold}）"
+    tip = pill.toolTip()
+    assert SEP.join(L.pack_path(tgt)) in tip and str(n0) in tip, f"悬停提示应有完整路径和条数：{tip!r}"
+    # 点星 +1（结果行星标 = collect）
+    mem = L.pack_membership({h.media_key for h in hs})
+    free = [h for h in hs if tgt not in mem.get((h.media_key, h.idx), set())]
+    assert len(free) >= 6, "测试数据不够"
+    D = free[0]
+    f0 = pill.flashes
+    w._test_confirm = None; w.collect(D); flush()
+    expect(n0 + 1, "点星收藏后", "on")
+    assert pill.flashes == f0 + 1, "数字变了没闪一下"
+    # 顶部「收藏」按钮 +1
+    w.preview(free[1], autoplay=False); flush()
+    w._cur_do(w.collect); flush()
+    expect(n0 + 2, "顶部收藏按钮后")
+    # 已在当前包再点：取消不变，确认移除 −1
+    w._test_confirm = False; w.collect(D); flush()
+    expect(n0 + 2, "取消移除")
+    w._test_confirm = True; w.collect(D); flush(); w._test_confirm = None
+    expect(n0 + 1, "确认移除后")
+    # 收藏到别的包：不影响
+    oth = L.create_pack("收藏数测试·别的包", None)
+    L.add_to_pack(oth, free[2].media_key, free[2].idx, "x", free[2].tier)
+    w.refresh_packs(); flush()
+    expect(n0 + 1, "收藏到别的包后")
+    # 批量收藏 +N（含 1 条本来就在的）
+    picks = free[2:6] + [free[1]]
+    w.checked = {h.cue_id: h for h in picks}
+    w._batch_collect(); flush()
+    w.checked.clear(); w._update_sel()
+    expect(n0 + 1 + 4, "批量收藏 4 条新的后")
+    # 本集台词标签下也显示
+    w.left_scr.click(); flush()
+    assert pill.isVisible() and pill.count == n0 + 5, "本集台词标签下没显示收藏数"
+    w.left_res.click(); flush()
+    # 窄窗口不挤坏标签行
+    old = w.size()
+    for tab in (w.left_res, w.left_scr):
+        w.resize(786, 749); tab.click(); flush()
+        row = [x for x in (w.left_res, w.left_scr, w.c_follow, pill) if x.isVisible()]
+        par = pill.parentWidget()
+        assert all(x.width() >= x.sizeHint().width() for x in row), \
+            f"窄窗口（{w.width()}×{w.height()}）标签行被挤：{[(x.width(), x.sizeHint().width()) for x in row]}"
+        geo = sorted((x.geometry() for x in row), key=lambda g: g.left())
+        assert all(a.right() < b.left() for a, b in zip(geo, geo[1:])) and geo[-1].right() <= par.width(), \
+            f"窄窗口标签行重叠 / 出界：{[(g.left(), g.right()) for g in geo]} 宽 {par.width()}"
+    w.left_res.click(); w.resize(old); flush()
+    # 切换句型：数跟着变；没有包 = 0（灰）
+    w.q.setText("is she a ... person"); w.do_search(); flush()
+    assert w.active_pattern and not L.packs_named(w.active_pattern), "测试句型竟然已有包"
+    expect(0, "切到没有包的句型", "zero")
+    img = pill.grab().toImage()
+    gold = sum(1 for x in range(0, img.width(), 2) for y in range(0, img.height(), 2)
+               if (lambda c: c.red() > 230 and 150 < c.green() < 200 and c.blue() < 80)(img.pixelColor(x, y)))
+    assert gold == 0, "0 条时应是灰色星星"
+    w.q.setText(pat); w.do_search(); flush()
+    expect(n0 + 5, "切回原句型")
+    # 新建同名包并切过去 / 删包 / 改名
+    t2 = L.create_pack(w.active_pattern, L.ensure_folder_path("收藏数测试"))
+    L.touch_recent_pack(t2); w.do_search(); flush()
+    assert w.fav_pack_id == t2, "同名多包没取最近用过的"
+    expect(L.pack_count(t2), "切到新建的同名包")
+    w._fav_pick(tgt); flush(); expect(n0 + 5, "切回原来的同名包")
+    L.rename_pack(tgt, "收藏数测试·改名"); w.refresh_packs(); flush()
+    assert w.fav_pack_id != tgt, "改名后的包还被当成目标"
+    expect(L.pack_count(w.fav_pack_id) if w.fav_pack_id else 0, "目标包改名后")
+    L.rename_pack(tgt, pat.replace("...", "…")); L.touch_recent_pack(tgt); w.do_search(); flush()
+    L.delete_pack(t2); w.refresh_packs(); flush()
+    expect(n0 + 5, "删掉另一个同名包后")
+    # 搜索框空 / 改了没回车：灰显「—」，不误导
+    w.q.setText(pat + " now"); flush()
+    assert pill.count is None and pill.state == "off" and pill.text() == "—", f"改了没回车还显示数字：{pill.text()}"
+    w.q.setText(pat); flush(); expect(n0 + 5, "改回刚搜的句型")
+    w.q.setText(""); flush()
+    assert pill.count is None and "先搜索句型" in pill.toolTip(), "空搜索时应灰显并提示先搜索句型"
+    w.q.setText(pat); w.do_search(); flush()
+    L.delete_pack(oth); w.refresh_packs(); flush()
 
 
 def _result_row_tests(w, app, root):
